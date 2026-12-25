@@ -1,126 +1,124 @@
 package manager
 
 import (
-	"bytes"
-	"crypto/tls"
-	"encoding/base64"
+	"context"
 	"fmt"
-	"net/http"
-	"os/exec"
-	"regexp"
-	"strings"
+	"log"
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"shroud/internal/client"
 )
 
-// ClientInfo gets the desired information to connect to the API. IsLCU determines which API we're connected to
-type ClientInfo struct {
-	Port     string
-	Password string
-	IsLCU    bool
-}
-
-// Manager maintains desired state and websocket connection to API to monitor changes
+// Manager maintains desired state and active client to monitor changes
 type Manager struct {
 	mu           sync.Mutex
-	desiredState string
-	activeClient *ClientInfo
-	wsConn       *websocket.Conn
+	desiredState string // Possible States are: chat (online), away, dnd (makes it seem like you are in-game), mobile, offline
+	activeClient client.Client
+	pollInterval time.Duration
 }
 
 // Creates new manager instance and returns pointer to it
-func NewManager() *Manager {
+func NewManager(pollInterval time.Duration) *Manager {
 	return &Manager{
-		desiredState: "chat",
+		desiredState: "offline",
+		pollInterval: pollInterval,
 	}
 }
 
-// DetectActiveClient checks if LCU or Riot Client is running
-func (m *Manager) DetectActiveClient() (*ClientInfo, error) {
-	// Lock so no other process can touch
-	m.mu.Lock()
-	// defer unlock so we unlock once function returns
-	defer m.mu.Unlock()
+// Start runs the polling loop until ctx is canceled.
+func (m *Manager) Start(ctx context.Context) {
+	ticker := time.NewTicker(m.pollInterval)
+	defer ticker.Stop()
 
-	// Check LCU first
-	if info, err := scanProcess("LeagueClientUx", true); err == nil {
-		m.activeClient = info
-		return info, nil
+	m.tick(ctx)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.tick(ctx)
+		}
+	}
+}
+
+// DetectActiveClient checks if a Client is running
+func (m *Manager) DetectActiveClient() (client.Client, error) {
+	// Check if LCU client is open
+	lcu, err := client.DetectLCU()
+	if err == nil {
+		return lcu, nil
 	}
 
-	// Check Riot Client second
-	if info, err := scanProcess("Riot Client", false); err == nil {
-		m.activeClient = info
-		return info, nil
-	}
-
-	m.activeClient = nil
+	// No process was found
 	return nil, fmt.Errorf("no active client found")
 }
 
-// Scans for running api and gets the port and password. Returns pointer to ClientInfo
-// Got the process from this artciel, can refer to it here: https://hextechdocs.dev/getting-started-with-the-lcu-api/
-func scanProcess(processName string, isLCU bool) (*ClientInfo, error) {
-	// Check running processes on Mac
-	out, err := exec.Command("ps", "-A").Output()
-	if err != nil {
-		return nil, err
-	}
-	// Filters running processes for the process we want
-	for _, line := range strings.Split(string(out), "\n") {
-		// Check if string contains our process name
-		if strings.Contains(line, processName) {
-			// Define the regex for the port and password
-			portRegex := regexp.MustCompile(`--app-port=([0-9]+)`)
-			passwordRegex := regexp.MustCompile(`--remoting-auth-token=([\w-]+)`)
+// Sets the intended state
+func (m *Manager) SetTargetPresence(state string) {
+	m.mu.Lock()
+	m.desiredState = state
+	c := m.activeClient
+	m.mu.Unlock()
 
-			portMatches := portRegex.FindStringSubmatch(line)
-			passwordMatches := passwordRegex.FindStringSubmatch(line)
-			// Since FindStringSubmatch returns an array of matches with index 0 being the overall match and index 1 being first submatch we make sure that the len of this slice is > 1.
-			if len(portMatches) > 1 && len(passwordMatches) > 1 {
-				return &ClientInfo{
-					Port:     portMatches[1],
-					Password: passwordMatches[1],
-					IsLCU:    isLCU,
-				}, nil
-			}
+	var err error
+	if c == nil {
+		c, err = m.DetectActiveClient()
+		if err != nil {
+			log.Printf("[Manager] Cannot set presence: %v", err)
+			return
 		}
+
+		m.mu.Lock()
+		m.activeClient = c
+		m.mu.Unlock()
 	}
-	return nil, fmt.Errorf("%s not running", processName)
+
+	// Apply presence with valid client
+	if err := c.SetStatus(context.Background(), state); err != nil {
+		log.Printf("[Manager] Failed to set presence: %v", err)
+	}
 }
 
-// Makes request to endpoint. We're really only making post requests so we're not expecting anythign in return.
-// Used the process from: https://hextechdocs.dev/getting-started-with-the-lcu-api/
-func makeHTTPReq(method, url, password string, body []byte) error {
-	req, err := http.NewRequest(method, url, bytes.NewBuffer(body))
+// Checks that state is the desired one and that the client is still open each tick.
+func (m *Manager) tick(ctx context.Context) {
+	m.mu.Lock()
+	target := m.desiredState
+	c := m.activeClient
+	m.mu.Unlock()
+
+	// If there is no client then check if one is open
+	if c == nil {
+		detected, err := m.DetectActiveClient()
+		if err != nil {
+			return
+		}
+		log.Printf("[Manager] Connected to %s", detected.Name())
+		m.mu.Lock()
+		m.activeClient = detected
+		m.mu.Unlock()
+		c = detected
+	}
+
+	// Get current status
+	current, err := c.GetStatus(ctx)
+	fmt.Println(current)
+	// If we can't get it then we set the client to nil
 	if err != nil {
-		return err
-	}
-	// Make expected authorization header "Basic + base64 encoded riot:password"
-	auth := base64.StdEncoding.EncodeToString([]byte("riot:" + password))
-	req.Header.Set("Authorization", "Basic "+auth)
-	req.Header.Set("Content-Type", "application/json")
-
-	// Certificate is self-signed by riot so we ignore security checks.
-	client := &http.Client{
-		Timeout: 3 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
-		},
+		log.Printf("[Manager] Lost connection to %s: %v", c.Name(), err)
+		m.mu.Lock()
+		m.activeClient = nil
+		m.mu.Unlock()
+		return
 	}
 
-	// Make request
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
+	// Only re-apply if the client changed away from desiredState
+	if current != target {
+		if err := c.SetStatus(ctx, target); err != nil {
+			log.Printf("[Manager] Failed to enforce presence: %v", err)
+			return
+		}
+		log.Printf("[Manager] Enforced status: %s (was %s)", target, current)
 	}
-	defer resp.Body.Close()
-
-	// Verify we succeeded
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("API returned non-200 status code: %d %s", resp.StatusCode, resp.Status)
-	}
-	return nil
 }
