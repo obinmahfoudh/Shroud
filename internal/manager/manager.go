@@ -43,7 +43,7 @@ func (m *Manager) Start(ctx context.Context) {
 	}
 }
 
-// DetectActiveClient checks if a Client is running
+// Checks if a Client is running
 func (m *Manager) DetectActiveClient() (client.Client, error) {
 	// Check if LCU client is open
 	lcu, err := client.DetectLCU()
@@ -53,6 +53,16 @@ func (m *Manager) DetectActiveClient() (client.Client, error) {
 
 	// No process was found
 	return nil, fmt.Errorf("no active client found")
+}
+
+// Gets the current client name
+func (m *Manager) ActiveClientName() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.activeClient == nil {
+		return "None"
+	}
+	return m.activeClient.Name()
 }
 
 // Sets the intended state

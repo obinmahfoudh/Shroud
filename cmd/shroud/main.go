@@ -36,6 +36,11 @@ func main() {
 	// Instantiate new menu for tray
 	menu := systray.NewMenu()
 
+	// Status header to show which client is open if any
+	clientLabel := menu.Add("Client: None", func() {})
+	clientLabel.SetDisabled(true)
+	menu.AddSeparator()
+
 	// Keep references so we can toggle them like radio buttons
 	var onlineItem, offlineItem, mobileItem *systray.MenuItem
 
@@ -49,18 +54,21 @@ func main() {
 		log.Println("[UI] Set state: Online")
 		setChecked("chat")
 		mngr.SetTargetPresence("chat")
+		clientLabel.SetLabel("Client" + mngr.ActiveClientName())
 	})
 
 	offlineItem = menu.AddCheckbox("Offline", true, func() {
 		log.Println("[UI] Set state: Offline")
 		setChecked("offline")
 		mngr.SetTargetPresence("offline")
+		clientLabel.SetLabel("Client" + mngr.ActiveClientName())
 	})
 
 	mobileItem = menu.AddCheckbox("Mobile", false, func() {
 		log.Println("[UI] Set state: Mobile")
 		setChecked("mobile")
 		mngr.SetTargetPresence("mobile")
+		clientLabel.SetLabel("Client" + mngr.ActiveClientName())
 	})
 
 	menu.AddSeparator()
