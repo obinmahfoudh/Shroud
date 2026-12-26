@@ -1,0 +1,7 @@
+build-app:
+	mkdir -p Shroud.app/Contents/MacOS Shroud.app/Contents/Resources
+	go build -o Shroud.app/Contents/MacOS/shroud ./cmd/shroud
+	cp build/Info.plist Shroud.app/Contents/Info.plist
+	cp build/Shroud.icns Shroud.app/Contents/Resources/Shroud.icns
+	codesign --force --deep --sign - Shroud.app
+	touch Shroud.app

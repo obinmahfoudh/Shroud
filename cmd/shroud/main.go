@@ -14,11 +14,8 @@ import (
 
 // Embedding icons directly into the executable binary
 
-//go:embed assets/images/ShroudLight.png
-var lightData []byte
-
-//go:embed assets/images/ShroudDark.png
-var darkData []byte
+//go:embed assets/TrayIcon.png
+var icon []byte
 
 func main() {
 	// Context for stopping the background polling loop
@@ -81,8 +78,7 @@ func main() {
 	})
 
 	// Set tray icons
-	tray.SetIcon(lightData).
-		SetDarkModeIcon(darkData).
+	tray.SetIcon(icon).
 		SetTooltip("Shroud - LCU Presence Manager").
 		SetMenu(menu)
 
