@@ -12,10 +12,11 @@ import (
 
 // Manager maintains desired state and active client to monitor changes
 type Manager struct {
-	mu           sync.Mutex
-	desiredState string // Possible States are: chat (online), away, dnd (makes it seem like you are in-game), mobile, offline
-	activeClient client.Client
-	pollInterval time.Duration
+	mu             sync.Mutex
+	desiredState   string // Possible States are: chat (online), away, dnd (makes it seem like you are in-game), mobile, offline
+	activeClient   client.Client
+	pollInterval   time.Duration
+	onClientChange func(string)
 }
 
 // Creates new manager instance and returns pointer to it
@@ -55,14 +56,11 @@ func (m *Manager) DetectActiveClient() (client.Client, error) {
 	return nil, fmt.Errorf("no active client found")
 }
 
-// Gets the current client name
-func (m *Manager) ActiveClientName() string {
+// Add a setter so main.go can register the callback
+func (m *Manager) SetOnClientChange(fn func(string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.activeClient == nil {
-		return "None"
-	}
-	return m.activeClient.Name()
+	m.onClientChange = fn
 }
 
 // Sets the intended state
@@ -107,8 +105,12 @@ func (m *Manager) tick(ctx context.Context) {
 		log.Printf("[Manager] Connected to %s", detected.Name())
 		m.mu.Lock()
 		m.activeClient = detected
+		cb := m.onClientChange
 		m.mu.Unlock()
 		c = detected
+		if cb != nil {
+			cb(detected.Name())
+		}
 	}
 
 	// Get current status
@@ -119,7 +121,13 @@ func (m *Manager) tick(ctx context.Context) {
 		log.Printf("[Manager] Lost connection to %s: %v", c.Name(), err)
 		m.mu.Lock()
 		m.activeClient = nil
+		cb := m.onClientChange
 		m.mu.Unlock()
+
+		if cb != nil {
+			cb("None")
+		}
+
 		return
 	}
 
