@@ -13,6 +13,7 @@ import (
 // Manager maintains desired state and active client to monitor changes
 type Manager struct {
 	mu             sync.Mutex
+	enabled        bool
 	desiredState   string // Possible States are: chat (online), away, dnd (makes it seem like you are in-game), mobile, offline
 	activeClient   client.Client
 	pollInterval   time.Duration
@@ -22,8 +23,25 @@ type Manager struct {
 // Creates new manager instance and returns pointer to it
 func NewManager(pollInterval time.Duration) *Manager {
 	return &Manager{
+		enabled:      true,
 		desiredState: "offline",
 		pollInterval: pollInterval,
+	}
+}
+
+// toggles presence enforcement on or off without quitting the app.
+func (m *Manager) SetEnabled(enabled bool) {
+	m.mu.Lock()
+	m.enabled = enabled
+	c := m.activeClient
+	target := m.desiredState
+	m.mu.Unlock()
+
+	// If turning it back on and client is connected, apply the target status immediately
+	if enabled && c != nil {
+		if err := c.SetStatus(context.Background(), target); err != nil {
+			log.Printf("[Manager] Failed to apply status on resume: %v", err)
+		}
 	}
 }
 
@@ -68,7 +86,12 @@ func (m *Manager) SetTargetPresence(state string) {
 	m.mu.Lock()
 	m.desiredState = state
 	c := m.activeClient
+	enabled := m.enabled
 	m.mu.Unlock()
+
+	if !enabled {
+		return
+	}
 
 	var err error
 	if c == nil {
@@ -92,6 +115,7 @@ func (m *Manager) SetTargetPresence(state string) {
 // Checks that state is the desired one and that the client is still open each tick.
 func (m *Manager) tick(ctx context.Context) {
 	m.mu.Lock()
+	enabled := m.enabled
 	target := m.desiredState
 	c := m.activeClient
 	m.mu.Unlock()
@@ -113,9 +137,13 @@ func (m *Manager) tick(ctx context.Context) {
 		}
 	}
 
+	if !enabled {
+		return
+	}
+
 	// Get current status
 	current, err := c.GetStatus(ctx)
-	fmt.Println(current)
+	log.Printf("Get Status Poll: %s", current)
 	// If we can't get it then we set the client to nil
 	if err != nil {
 		log.Printf("[Manager] Lost connection to %s: %v", c.Name(), err)

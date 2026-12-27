@@ -34,7 +34,7 @@ func main() {
 	clientLabel := menu.Add("Client: None", func() {})
 	clientLabel.SetDisabled(true)
 	menu.AddSeparator()
-
+	// Callback to change active client label
 	mngr.SetOnClientChange(func(name string) {
 		clientLabel.SetLabel("Client: " + name)
 	})
@@ -43,27 +43,66 @@ func main() {
 	go mngr.Start(ctx)
 
 	// Keep references so we can toggle them like radio buttons
-	var onlineItem, offlineItem, mobileItem *systray.MenuItem
-
+	var onlineItem, offlineItem, mobileItem, dndItem *systray.MenuItem
+	enabled := true
+	currentTarget := "offline"
+	// Helper function to
 	setChecked := func(active string) {
 		onlineItem.SetChecked(active == "chat")
 		offlineItem.SetChecked(active == "offline")
 		mobileItem.SetChecked(active == "mobile")
+		dndItem.SetChecked(active == "dnd")
 	}
 
+	// Active / Paused toggle
+	var toggleItem *systray.MenuItem
+	toggleItem = menu.Add("Active", func() {
+		enabled = !enabled
+		toggleItem.SetChecked(enabled)
+		mngr.SetEnabled(enabled)
+
+		if enabled {
+			toggleItem.SetLabel("Active")
+			setChecked(currentTarget)
+		} else {
+			toggleItem.SetLabel("Paused")
+			onlineItem.SetChecked(false)
+			offlineItem.SetChecked(false)
+			mobileItem.SetChecked(false)
+			dndItem.SetChecked(false)
+		}
+
+		log.Printf("[UI] Shroud active: %v", enabled)
+	})
+
+	menu.AddSeparator()
+
+	// Status options
 	onlineItem = menu.AddCheckbox("Online", false, func() {
+		if !enabled {
+			return
+		}
+		currentTarget = "chat"
 		log.Println("[UI] Set state: Online")
 		setChecked("chat")
 		mngr.SetTargetPresence("chat")
 	})
 
 	offlineItem = menu.AddCheckbox("Offline", true, func() {
+		if !enabled {
+			return
+		}
+		currentTarget = "offline"
 		log.Println("[UI] Set state: Offline")
 		setChecked("offline")
 		mngr.SetTargetPresence("offline")
 	})
 
 	mobileItem = menu.AddCheckbox("Mobile", false, func() {
+		if !enabled {
+			return
+		}
+		currentTarget = "mobile"
 		log.Println("[UI] Set state: Mobile")
 		setChecked("mobile")
 		mngr.SetTargetPresence("mobile")
@@ -78,7 +117,7 @@ func main() {
 	})
 
 	// Set tray icons
-	tray.SetIcon(icon).
+	tray.SetTemplateIcon(icon).
 		SetTooltip("Shroud - LCU Presence Manager").
 		SetMenu(menu)
 
