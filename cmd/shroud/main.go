@@ -3,13 +3,12 @@ package main
 import (
 	"context"
 	_ "embed"
-	"fmt"
 	"log"
 	"time"
 
 	"shroud/internal/manager"
 
-	"github.com/gogpu/systray"
+	"fyne.io/systray"
 )
 
 // Embedding icons directly into the executable binary
@@ -18,115 +17,108 @@ import (
 var icon []byte
 
 func main() {
-	// Context for stopping the background polling loop
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// Start the system tray
+	systray.Run(onReady, onExit)
+}
 
+func onReady() {
+	// Sets up the context and manager with a polling time argument
+	ctx, cancel := context.WithCancel(context.Background())
 	mngr := manager.NewManager(3 * time.Second)
 
-	// Instantiate system tray
-	tray := systray.New()
+	// macOS template icon
+	systray.SetTemplateIcon(icon, icon)
+	// Tooltip
+	systray.SetTooltip("Shroud - League Presence Manager")
 
-	// Instantiate new menu for tray
-	menu := systray.NewMenu()
-
-	// Status header to show which client is open if any
-	clientLabel := menu.Add("Client: None", func() {})
-	clientLabel.SetDisabled(true)
-	menu.AddSeparator()
-	// Callback to change active client label
+	// Status header, shows what client is connected
+	clientLabel := systray.AddMenuItem("Client: None", "Currently detected client")
+	// Disable item so that its not clickable
+	clientLabel.Disable()
+	systray.AddSeparator()
+	// Callback function to chang the label title
 	mngr.SetOnClientChange(func(name string) {
-		clientLabel.SetLabel("Client: " + name)
+		clientLabel.SetTitle("Client: " + name)
 	})
 
-	// Start the polling loop in a background goroutine
+	// Start the polling loop in the background
 	go mngr.Start(ctx)
 
-	// Keep references so we can toggle them like radio buttons
-	var onlineItem, offlineItem, mobileItem, dndItem *systray.MenuItem
+	// Enable / Pause toggle
 	enabled := true
-	currentTarget := "offline"
-	// Helper function to
-	setChecked := func(active string) {
-		onlineItem.SetChecked(active == "chat")
-		offlineItem.SetChecked(active == "offline")
-		mobileItem.SetChecked(active == "mobile")
-		dndItem.SetChecked(active == "dnd")
-	}
-
-	// Active / Paused toggle
-	var toggleItem *systray.MenuItem
-	toggleItem = menu.Add("Active", func() {
-		enabled = !enabled
-		toggleItem.SetChecked(enabled)
-		mngr.SetEnabled(enabled)
-
-		if enabled {
-			toggleItem.SetLabel("Active")
-			setChecked(currentTarget)
-		} else {
-			toggleItem.SetLabel("Paused")
-			onlineItem.SetChecked(false)
-			offlineItem.SetChecked(false)
-			mobileItem.SetChecked(false)
-			dndItem.SetChecked(false)
-		}
-
-		log.Printf("[UI] Shroud active: %v", enabled)
-	})
-
-	menu.AddSeparator()
+	toggleItem := systray.AddMenuItemCheckbox("Active", "Toggle Shroud on or off", true)
+	systray.AddSeparator()
 
 	// Status options
-	onlineItem = menu.AddCheckbox("Online", false, func() {
-		if !enabled {
-			return
+	onlineItem := systray.AddMenuItemCheckbox("Online", "Show as Online", false)
+	offlineItem := systray.AddMenuItemCheckbox("Offline", "Show as Offline", true)
+	mobileItem := systray.AddMenuItemCheckbox("Mobile", "Show as Mobile", false)
+
+	systray.AddSeparator()
+	quitItem := systray.AddMenuItem("Quit Shroud", "Quit Shroud")
+
+	// Helper to update radio-style checkmarks
+	setChecked := func(active string) {
+		// Unchecks everything
+		onlineItem.Uncheck()
+		offlineItem.Uncheck()
+		mobileItem.Uncheck()
+		// Checks active state
+		switch active {
+		case "chat":
+			onlineItem.Check()
+		case "offline":
+			offlineItem.Check()
+		case "mobile":
+			mobileItem.Check()
 		}
-		currentTarget = "chat"
-		log.Println("[UI] Set state: Online")
-		setChecked("chat")
-		mngr.SetTargetPresence("chat")
-	})
-
-	offlineItem = menu.AddCheckbox("Offline", true, func() {
-		if !enabled {
-			return
-		}
-		currentTarget = "offline"
-		log.Println("[UI] Set state: Offline")
-		setChecked("offline")
-		mngr.SetTargetPresence("offline")
-	})
-
-	mobileItem = menu.AddCheckbox("Mobile", false, func() {
-		if !enabled {
-			return
-		}
-		currentTarget = "mobile"
-		log.Println("[UI] Set state: Mobile")
-		setChecked("mobile")
-		mngr.SetTargetPresence("mobile")
-	})
-
-	menu.AddSeparator()
-
-	menu.Add("Quit Shroud", func() {
-		log.Println("[UI] Quitting Shroud...")
-		cancel()      // Stop process monitor goroutine
-		tray.Remove() // Remove tray icon from OS menu bar
-	})
-
-	// Set tray icons
-	tray.SetTemplateIcon(icon).
-		SetTooltip("Shroud - LCU Presence Manager").
-		SetMenu(menu)
-
-	tray.Show()
-
-	log.Println("[Shroud] Running in system tray. Click tray icon for menu.")
-
-	// Run the gogpu event loop (Blocks main thread until tray.Remove() is called so we dont need to run it in a loop)
-	if err := tray.Run(); err != nil {
-		fmt.Println("[Shroud] Tray Run error:", err)
 	}
+
+	// Listen for menu clicks in a background goroutine
+	go func() {
+		for {
+			select {
+			case <-toggleItem.ClickedCh:
+				enabled = !enabled
+				mngr.SetEnabled(enabled)
+				if enabled {
+					toggleItem.Check()
+					onlineItem.Enable()
+					offlineItem.Enable()
+					mobileItem.Enable()
+				} else {
+					toggleItem.Uncheck()
+					onlineItem.Disable()
+					offlineItem.Disable()
+					mobileItem.Disable()
+				}
+				log.Printf("[UI] Shroud active: %v", enabled)
+
+			case <-onlineItem.ClickedCh:
+				log.Println("[UI] Set state: Online")
+				setChecked("chat")
+				mngr.SetTargetPresence("chat")
+
+			case <-offlineItem.ClickedCh:
+				log.Println("[UI] Set state: Offline")
+				setChecked("offline")
+				mngr.SetTargetPresence("offline")
+
+			case <-mobileItem.ClickedCh:
+				log.Println("[UI] Set state: Mobile")
+				setChecked("mobile")
+				mngr.SetTargetPresence("mobile")
+
+			case <-quitItem.ClickedCh:
+				log.Println("[UI] Quitting Shroud...")
+				cancel()
+				systray.Quit()
+				return
+			}
+		}
+	}()
+}
+
+func onExit() {
+
 }
