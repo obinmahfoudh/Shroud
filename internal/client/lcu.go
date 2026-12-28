@@ -54,6 +54,6 @@ func (c *LCUClient) SetStatus(ctx context.Context, state string) error {
 		return err
 	}
 
-	fmt.Println("Changed state")
+	//fmt.Println("Changed state")
 	return nil
 }

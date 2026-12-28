@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os/exec"
 	"regexp"
@@ -48,7 +49,7 @@ func scanProcess(processName string) (*ClientInfo, error) {
 			passwordMatches := passwordRegex.FindStringSubmatch(line)
 			// Since FindStringSubmatch returns an array of matches with index 0 being the overall match and index 1 being first submatch we make sure that the len of this slice is > 1.
 			if len(portMatches) > 1 && len(passwordMatches) > 1 {
-				fmt.Println(portMatches[1], passwordMatches[1])
+				log.Printf("Found process: %s Port: %s Password: %s", processName, portMatches[1], passwordMatches[1])
 				return &ClientInfo{
 					Port:     portMatches[1],
 					Password: passwordMatches[1],
@@ -62,7 +63,7 @@ func scanProcess(processName string) (*ClientInfo, error) {
 // Reused across all local API calls.
 // Certificate is self-signed by riot so we ignore security checks.
 var httpClient = &http.Client{
-	Timeout: 3 * time.Second,
+	Timeout: 6 * time.Second,
 	Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	},

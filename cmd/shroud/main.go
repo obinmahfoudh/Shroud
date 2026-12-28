@@ -57,7 +57,7 @@ func onReady() {
 	systray.AddSeparator()
 	quitItem := systray.AddMenuItem("Quit Shroud", "Quit Shroud")
 
-	// Helper to update radio-style checkmarks
+	// Helper to update checkmarks
 	setChecked := func(active string) {
 		// Unchecks everything
 		onlineItem.Uncheck()

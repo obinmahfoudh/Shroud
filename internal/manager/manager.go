@@ -64,13 +64,26 @@ func (m *Manager) Start(ctx context.Context) {
 
 // Checks if a Client is running
 func (m *Manager) DetectActiveClient() (client.Client, error) {
-	// Check if LCU client is open
-	lcu, err := client.DetectLCU()
-	if err == nil {
+	// Check if LCU client is open first
+	if lcu, err := client.DetectLCU(); err == nil {
 		return lcu, nil
 	}
 
-	// No process was found
+	// Fall back to Riot Client
+	if riot, err := client.DetectRiot(); err == nil {
+		m.mu.Lock()
+		switchedToRiot := m.activeClient == nil || m.activeClient.Name() != riot.Name()
+		m.mu.Unlock()
+
+		// Clear stale LoL presence outside the lock
+		if switchedToRiot {
+			if err := riot.ClearProductPresence(context.Background(), "league_of_legends"); err != nil {
+				log.Printf("[Manager] Failed to clear stale LoL presence: %v", err)
+			}
+		}
+		return riot, nil
+	}
+
 	return nil, fmt.Errorf("no active client found")
 }
 
@@ -79,6 +92,23 @@ func (m *Manager) SetOnClientChange(fn func(string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onClientChange = fn
+}
+
+func (m *Manager) setActiveClient(c client.Client) {
+	m.mu.Lock()
+	m.activeClient = c
+	cb := m.onClientChange
+	m.mu.Unlock()
+
+	name := "None"
+	if c != nil {
+		name = c.Name()
+		log.Printf("[Manager] Connected to %s", name)
+	}
+
+	if cb != nil {
+		cb(name)
+	}
 }
 
 // Sets the intended state
@@ -126,17 +156,16 @@ func (m *Manager) tick(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		log.Printf("[Manager] Connected to %s", detected.Name())
-		m.mu.Lock()
-		m.activeClient = detected
-		cb := m.onClientChange
-		m.mu.Unlock()
+		m.setActiveClient(detected)
 		c = detected
-		if cb != nil {
-			cb(detected.Name())
+	} else if c.Name() == "Riot" {
+		if lcu, err := client.DetectLCU(); err == nil {
+			m.setActiveClient(lcu)
+			c = lcu
 		}
 	}
 
+	// Checks if status changer is enabled or paused. If not enabled then stop after checking for client.
 	if !enabled {
 		return
 	}
@@ -144,18 +173,10 @@ func (m *Manager) tick(ctx context.Context) {
 	// Get current status
 	current, err := c.GetStatus(ctx)
 	log.Printf("Get Status Poll: %s", current)
-	// If we can't get it then we set the client to nil
+	// If we can't get it then that means the client is closed and so we set the client to nil
 	if err != nil {
 		log.Printf("[Manager] Lost connection to %s: %v", c.Name(), err)
-		m.mu.Lock()
-		m.activeClient = nil
-		cb := m.onClientChange
-		m.mu.Unlock()
-
-		if cb != nil {
-			cb("None")
-		}
-
+		m.setActiveClient(nil)
 		return
 	}
 
