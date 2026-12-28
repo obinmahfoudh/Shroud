@@ -24,7 +24,7 @@ func main() {
 func onReady() {
 	// Sets up the context and manager with a polling time argument
 	ctx, cancel := context.WithCancel(context.Background())
-	mngr := manager.NewManager(3 * time.Second)
+	mngr := manager.NewManager(2 * time.Second)
 
 	// macOS template icon
 	systray.SetTemplateIcon(icon, icon)
